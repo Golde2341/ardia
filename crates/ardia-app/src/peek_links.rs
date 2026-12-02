@@ -174,8 +174,11 @@ pub fn decide(
         .ok_or("no url")?;
     let key = data.get("key").and_then(Value::as_str).unwrap_or_default();
     let other_site = key == "site";
+    let forced = key == "force";
     let action = if other_site {
         peeks_other_sites(state, tab).then_some(LinkAction::Peek)
+    } else if forced {
+        state.settings.force_peek.then_some(LinkAction::Peek)
     } else {
         link_action(
             key,
@@ -191,6 +194,7 @@ pub fn decide(
         return Err("not http(s)");
     }
     if !other_site
+        && !forced
         && !peek_test_hooks()
         && let Some(reason) = refusal(mouse, key_flags(key), now)
     {
@@ -329,6 +333,7 @@ impl AppCoordinator {
         };
         let state = self.store.snapshot();
         let mouse = MOUSE.with(|mouse| *mouse);
+        let forced = data.get("key").and_then(Value::as_str) == Some("force");
         let (action, url) = match decide(
             &state,
             &tab,
@@ -340,10 +345,16 @@ impl AppCoordinator {
             Ok(decided) => decided,
             Err(reason) => {
                 log::debug!("a peek was refused: {reason}");
+                if forced {
+                    ardia_telemetry::counts::count("force_peek_no_link");
+                }
                 return;
             }
         };
-        if data.get("key").and_then(Value::as_str) != Some("site") {
+        if forced {
+            ardia_telemetry::counts::count("force_peek_opened");
+        }
+        if !forced && data.get("key").and_then(Value::as_str) != Some("site") {
             MOUSE.with(|held| held.used = held.seq);
         }
         let Some(listed) = state.tab(tab.as_str()) else {
