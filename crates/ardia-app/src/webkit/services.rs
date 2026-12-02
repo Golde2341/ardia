@@ -717,7 +717,7 @@ mod tests {
             .next()
             .expect("the window's tab")
             .clone();
-        (app, tab.id, tab.window_id.as_str().to_owned())
+        (app, tab.id.clone(), tab.window_id.as_str().to_owned())
     }
 
     #[test]
