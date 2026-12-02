@@ -382,6 +382,7 @@ impl AppCoordinator {
             "split": peek.get("split"),
             "peekTrace": peek.get("trace"),
             "peekOtherSites": peek.get("otherSites"),
+            "forcePeek": peek.get("forcePeek"),
         })
         .to_string();
         let command = if frame.is_empty() {

@@ -1515,11 +1515,13 @@
   let splitKey = null;
   let peekTrace = false;
   let peekOtherSites = false;
+  let forcePeek = true;
   handlers.peekConfig = (config) => {
     peekKey = config && (config.modifier === "alt" || config.modifier === "shift") ? config.modifier : null;
     splitKey = config && (config.split === "alt" || config.split === "altShift") ? config.split : null;
     peekTrace = !!(config && config.trace);
     peekOtherSites = !!(config && config.otherSites === true);
+    forcePeek = !(config && config.forcePeek === false);
   };
   try {
     const getter = (proto, name) => {
@@ -1611,7 +1613,7 @@
       return key === "alt" && splitKey === "alt" ? key : null;
     };
     const anyKey = () => !!(peekKey || splitKey || peekOtherSites);
-    const trace = (what, data) => peekTrace && send("peekTrace", { what, key: peekKey, split: splitKey, otherSites: peekOtherSites, ...data });
+    const trace = (what, data) => peekTrace && send("peekTrace", { what, key: peekKey, split: splitKey, otherSites: peekOtherSites, forcePeek, ...data });
     const plainPress = (e) => !altKey(e) && !shiftKey(e) && !metaKey(e) && !ctrlKey(e);
     const siteKey = (e) => (peekOtherSites && isTop && pageIsWeb && plainPress(e) ? "site" : null);
     const withoutWww = (host) => (apply(test, /^www\./i, [host]) ? apply(sliceText, host, [4]) : host);
@@ -2048,7 +2050,7 @@
   } catch (e) {}
 
   handlers.config = (config) => {
-    handlers.peekConfig({ modifier: config.peek, split: config.split, trace: config.peekTrace, otherSites: config.peekOtherSites });
+    handlers.peekConfig({ modifier: config.peek, split: config.split, trace: config.peekTrace, otherSites: config.peekOtherSites, forcePeek: config.forcePeek });
     blockAutoplay = !!config.blockAutoplay;
     noteEmbedInputAge(config.embedInputAgeMs);
     pipTrace = !!config.pipTrace;

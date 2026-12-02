@@ -117,6 +117,7 @@ pub fn peek_config(state: &BrowserState, tab: &TabId) -> String {
         "split": split_key(state.settings.split_link_modifier()),
         "trace": peek_tracing(),
         "otherSites": peeks_other_sites(state, tab),
+        "forcePeek": state.settings.force_peek,
     })
     .to_string()
 }
@@ -447,6 +448,26 @@ mod tests {
         assert_eq!(click_px(&data, false), None);
         assert_eq!(click_px(&json!({ "x": -1.0, "y": 2.0 }), true), None);
         assert_eq!(click_px(&json!({ "x": "a" }), true), None);
+    }
+
+    #[test]
+    fn peek_config_carries_force_peek_flag() {
+        use std::sync::Arc;
+
+        let mut state = ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            1_795_000_000_000,
+        );
+        let tab = TabId::new("force-peek-tab");
+
+        let on: Value = serde_json::from_str(&peek_config(&state, &tab)).unwrap();
+        assert_eq!(on.get("forcePeek"), Some(&Value::Bool(true)));
+
+        Arc::make_mut(&mut state.settings).force_peek = false;
+        let off: Value = serde_json::from_str(&peek_config(&state, &tab)).unwrap();
+        assert_eq!(off.get("forcePeek"), Some(&Value::Bool(false)));
     }
 
     #[test]

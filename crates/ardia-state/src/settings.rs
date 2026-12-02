@@ -349,6 +349,7 @@ settings! {
     cmd_click_creates_tab_group: "cmdClickCreatesTabGroup" => bool = false, any, true;
     opt_shift_click_opens_in_group: "optShiftClickOpensInGroup" => bool = true, any, true;
     peek_modifier: "peekModifier" => PeekModifier = PeekModifier::Shift, any, true;
+    force_peek: "forcePeek" => bool = true, any, true;
     peek_links_to_other_sites: "peekLinksToOtherSites" => bool = true, any, true;
     new_tab_links_open_in: "newTabLinksOpenIn" => NewTabLinksOpenIn = NewTabLinksOpenIn::Peek, any, true;
     popups_open_as_tabs: "popupsOpenAsTabs" => bool = false, any, true;
@@ -808,7 +809,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 139);
+        assert_eq!(SETTINGS.len(), 140);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 17);
     }
 
@@ -965,5 +966,16 @@ mod tests {
         assert!(Settings::info("tabLayout").unwrap().synced);
         assert!(!Settings::info("sidebarWidth").unwrap().synced);
         assert_eq!(Settings::info("nope"), None);
+    }
+
+    #[test]
+    fn force_peek_defaults_on_and_round_trips() {
+        assert!(Settings::default().force_peek);
+        assert_eq!(Settings::default().get("forcePeek"), Some(json!(true)));
+        assert!(Settings::info("forcePeek").unwrap().synced);
+        assert!(Settings::info("forcePeek").unwrap().config_file);
+        let off = Settings::from_value(Some(&json!({ "forcePeek": false })));
+        assert!(!off.force_peek);
+        assert_eq!(off.to_value()["forcePeek"], json!(false));
     }
 }
