@@ -10,6 +10,33 @@ use super::WebKitSink;
 pub static FRAUD_WARNINGS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+pub static FORCE_PEEK_ON: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+pub static FORCE_PEEK_HELD_LAST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_force_peek(on: bool) {
+    FORCE_PEEK_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn note_force_peek_held(held: bool) {
+    FORCE_PEEK_HELD_LAST.store(held, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn apply_force_peek(on: bool) {
+    let changed = FORCE_PEEK_ON.swap(on, std::sync::atomic::Ordering::Relaxed) != on;
+    if !on {
+        FORCE_PEEK_HELD_LAST.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(target_os = "macos")]
+    if changed {
+        mac::push_force_peek_config(on);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = changed;
+}
+
 pub fn set_fraud_warnings(on: bool) -> bool {
     let changed = FRAUD_WARNINGS.swap(on, std::sync::atomic::Ordering::Relaxed) != on;
     #[cfg(target_os = "macos")]
@@ -1684,6 +1711,7 @@ mod mac {
     thread_local! {
         static COUNTED_OVERLAYS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
         static PLAIN_ESCAPE_PENDING: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+        static FORCE_STAGE: RefCell<HashMap<usize, isize>> = RefCell::new(HashMap::new());
     }
 
     fn event_is_plain_escape(event: &NSEvent) -> bool {
@@ -1784,8 +1812,88 @@ mod mac {
                     sink(tab, WebKitEvent::UnclaimedEscape);
                 }
             }
+
+            #[unsafe(method(pressureChangeWithEvent:))]
+            fn pressure_change(&self, event: &NSEvent) {
+                unsafe {
+                    let _: () = msg_send![super(self), pressureChangeWithEvent: event];
+                }
+                let key = self as *const Self as usize;
+                let stage: isize = unsafe { msg_send![event, stage] };
+                let was = FORCE_STAGE.with(|stages| {
+                    let mut stages = stages.borrow_mut();
+                    if stages.len() > 256 {
+                        stages.clear();
+                    }
+                    stages.insert(key, stage).unwrap_or(0)
+                });
+                if !crate::force_peek::stage_fires(stage) || crate::force_peek::stage_fires(was) {
+                    return;
+                }
+                let Some(point) = force_point_in(self) else {
+                    return;
+                };
+                let bounds: NSRect = unsafe { msg_send![self, bounds] };
+                force_peek_at(self, point.x, point.y, bounds.size.width);
+            }
+
+            #[unsafe(method(quickLookWithEvent:))]
+            fn quick_look(&self, event: &NSEvent) {
+                if force_peek_on() && force_peek_held_last() {
+                    return;
+                }
+                unsafe {
+                    let _: () = msg_send![super(self), quickLookWithEvent: event];
+                }
+            }
         }
     );
+
+    fn force_peek_on() -> bool {
+        FORCE_PEEK_ON.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn force_point_in(web: &ArdiaWKWebView) -> Option<NSPoint> {
+        let window: *mut AnyObject = unsafe { msg_send![web, window] };
+        if window.is_null() {
+            return None;
+        }
+        let at: NSPoint = unsafe { msg_send![window, mouseLocationOutsideOfEventStream] };
+        let nil: *const AnyObject = std::ptr::null();
+        let local: NSPoint = unsafe { msg_send![web, convertPoint: at, fromView: nil] };
+        let bounds: NSRect = unsafe { msg_send![web, bounds] };
+        let flipped: Bool = unsafe { msg_send![web, isFlipped] };
+        let y = if flipped.as_bool() {
+            local.y
+        } else {
+            bounds.size.height - local.y
+        };
+        Some(NSPoint::new(local.x, y))
+    }
+
+    fn force_peek_at(web: &ArdiaWKWebView, x: f64, y: f64, width: f64) {
+        let Some((tab, _)) = owner_of(web) else {
+            return;
+        };
+        if !force_peek_on() {
+            return;
+        }
+        let code = format!("window.__ardiaForcePeek && __ardiaForcePeek({x}, {y}, {width})");
+        crate::webkit::services::run(
+            &tab,
+            None,
+            &code,
+            Some(Box::new(|value| {
+                if value != Some(serde_json::Value::Bool(true)) {
+                    ardia_telemetry::counts::count("force_peek_no_link");
+                }
+            })),
+        );
+    }
+
+    fn force_peek_held_last() -> bool {
+        FORCE_PEEK_HELD_LAST.load(std::sync::atomic::Ordering::Relaxed)
+    }
 
     fn make_view(
         mtm: MainThreadMarker,
@@ -2995,6 +3103,18 @@ mod mac {
         });
     }
 
+    pub fn push_force_peek_config(on: bool) {
+        let tabs: Vec<TabId> = PAGES.with(|pages| pages.borrow().keys().cloned().collect());
+        for tab in tabs {
+            push_force_peek_to(&tab, on);
+        }
+    }
+
+    pub fn push_force_peek_to(tab: &TabId, on: bool) {
+        let code = format!("window.__ardiaForcePeekConfig && __ardiaForcePeekConfig({on})");
+        crate::webkit::services::run(tab, None, &code, None);
+    }
+
     pub fn held_count() -> usize {
         HELD.with(|h| h.borrow().len())
     }
@@ -3011,8 +3131,8 @@ pub use mac::{
 #[cfg(target_os = "macos")]
 pub use mac::{
     any_web, closed_before_adoption, current_url, generation, held_in_store, hold_worker_window,
-    holds, live_tab_for, owner_of, popup_decisions_waiting, profile_of, set_host_zoom, store_for,
-    web_of,
+    holds, live_tab_for, owner_of, popup_decisions_waiting, profile_of, push_force_peek_to,
+    set_host_zoom, store_for, web_of,
 };
 #[cfg(target_os = "macos")]
 pub use mac::{clear_browsing_data, hold_retiring, release_retiring, retiring_view};
