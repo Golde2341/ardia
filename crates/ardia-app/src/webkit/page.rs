@@ -10,8 +10,7 @@ use super::WebKitSink;
 pub static FRAUD_WARNINGS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-pub static FORCE_PEEK_ON: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(true);
+pub static FORCE_PEEK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 pub static FORCE_PEEK_HELD_LAST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
