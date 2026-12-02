@@ -1682,6 +1682,7 @@ mod mac {
             web.setUIDelegate(Some(ProtocolObject::from_ref(delegate)));
             web.setAllowsBackForwardNavigationGestures(true);
             web.setAllowsMagnification(true);
+            web.setAllowsLinkPreview(false);
             web.setInspectable(inspectable);
             if background() {
                 if responds(web, sel!(_setWindowOcclusionDetectionEnabled:)) {
@@ -1839,7 +1840,7 @@ mod mac {
 
             #[unsafe(method(quickLookWithEvent:))]
             fn quick_look(&self, event: &NSEvent) {
-                if force_peek_on() && force_peek_held_last() {
+                if suppress_quick_look(force_peek_on(), force_peek_held_last()) {
                     return;
                 }
                 unsafe {
@@ -1848,6 +1849,10 @@ mod mac {
             }
         }
     );
+
+    pub(super) fn suppress_quick_look(force_peek_on: bool, held_last: bool) -> bool {
+        force_peek_on && held_last
+    }
 
     fn force_peek_on() -> bool {
         FORCE_PEEK_ON.load(std::sync::atomic::Ordering::Relaxed)
@@ -2445,6 +2450,27 @@ mod mac {
             Some(2),
             Some(3)
         ));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn quick_look_suppression_mirrors_force_peek_and_a_held_link() {
+        assert!(suppress_quick_look(true, true));
+        assert!(!suppress_quick_look(true, false));
+        assert!(!suppress_quick_look(false, true));
+        assert!(!suppress_quick_look(false, false));
+
+        set_force_peek(true);
+        note_force_peek_held(true);
+        assert!(suppress_quick_look(force_peek_on(), force_peek_held_last()));
+        apply_force_peek(false);
+        assert!(!force_peek_on());
+        assert!(!force_peek_held_last());
+        assert!(!suppress_quick_look(
+            force_peek_on(),
+            force_peek_held_last()
+        ));
+        apply_force_peek(true);
     }
 
     pub fn focus_fullscreen_window(
@@ -3432,7 +3458,11 @@ mod tests {
         );
         crate::webkit::native_audit::assert_signatures(
             super::mac::ArdiaWKWebView::class(),
-            &[("hitTest:", "@@:{CGPoint=dd}")],
+            &[
+                ("hitTest:", "@@:{CGPoint=dd}"),
+                ("pressureChangeWithEvent:", "v@:@"),
+                ("quickLookWithEvent:", "v@:@"),
+            ],
         );
     }
 
