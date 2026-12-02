@@ -1690,6 +1690,50 @@
       }),
       true,
     );
+    const elementFromPoint = Document.prototype.elementFromPoint;
+    const shadowRootOf = (() => {
+      const get = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot");
+      return get && get.get;
+    })();
+    const rootElementFromPoint = ShadowRoot.prototype && ShadowRoot.prototype.elementFromPoint;
+    const under = (x, y) => {
+      let el = apply(elementFromPoint, document, [x, y]);
+      let depth = 0;
+      while (el && shadowRootOf && rootElementFromPoint && depth < 32) {
+        const root = apply(shadowRootOf, el, []);
+        if (!root) break;
+        const inner = apply(rootElementFromPoint, root, [x, y]);
+        if (!inner || inner === el) break;
+        el = inner;
+        depth++;
+      }
+      return el;
+    };
+    const anchorFrom = (el) => {
+      for (let node = el; node && nodeType(node) === 1; node = node.parentElement) {
+        const url = linkUrl(node);
+        if (url !== null) return { link: node, url, path: [node] };
+      }
+      return null;
+    };
+    handlers.forcePeek = (asked) => {
+      if (!forcePeek || !asked) return;
+      const unit = asked.width > 0 ? innerWidth / asked.width : 1;
+      const x = asked.x * unit;
+      const y = asked.y * unit;
+      const hit = anchorFrom(under(x, y));
+      if (!peekable(hit)) return;
+      const scale = ratio(window);
+      send("peek", { url: hit.url, key: "force", origin: pageOrigin, x: x * scale, y: y * scale, moved: 0 });
+    };
+    addEventListener(
+      "webkitmouseforcewillbegin",
+      guard((e) => {
+        if (!forcePeek || !e.isTrusted) return;
+        if (peekable(anchorFrom(under(clientX(e), clientY(e))))) apply(preventDefault, e, []);
+      }),
+      true,
+    );
     addEventListener(
       "click",
       guard((e) => {
