@@ -682,7 +682,13 @@ mod tests {
         }
     }
 
-    fn harness_with_tab(launch: &str) -> (std::sync::Arc<crate::coordinator::AppCoordinator>, TabId, String) {
+    fn harness_with_tab(
+        launch: &str,
+    ) -> (
+        std::sync::Arc<crate::coordinator::AppCoordinator>,
+        TabId,
+        String,
+    ) {
         use std::sync::Arc;
         let store = Arc::new(ardia_state::BrowserStore::in_memory(
             ardia_state::BrowserState::from_session(
