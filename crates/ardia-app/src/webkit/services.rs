@@ -12,7 +12,6 @@ pub const LOGINS_SCRIPT: &str = include_str!("../../assets/webkit/logins.js");
 pub const AUTOFILL_SCRIPT: &str = include_str!("../../assets/webkit/autofill.js");
 pub const NOTIFY_WORLD_SCRIPT: &str = include_str!("../../assets/webkit/notify_world.js");
 pub const NOTIFY_PAGE_SCRIPT: &str = include_str!("../../assets/webkit/notify_page.js");
-pub const FORCE_PEEK_SCRIPT: &str = include_str!("../../assets/webkit/force_peek.js");
 pub const AUTOFILL_HANDLER: &str = "ardiaAutofill";
 pub const MAX_MESSAGE: usize = 64 << 10;
 pub const FRAMES_PER_TAB: usize = 64;
@@ -55,8 +54,6 @@ pub const OWNED_KINDS: &[&str] = &[
     "field",
     "submit",
     "mediaFault",
-    "peek",
-    "peekForce",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,7 +201,6 @@ mod mac {
         add(controller, AUTOFILL_SCRIPT, false, false, &ardia, mtm);
         add(controller, NOTIFY_WORLD_SCRIPT, true, true, &ardia, mtm);
         add(controller, NOTIFY_PAGE_SCRIPT, true, true, &page, mtm);
-        add(controller, FORCE_PEEK_SCRIPT, false, true, &ardia, mtm);
         unsafe {
             controller.addScriptMessageHandler_contentWorld_name(
                 ProtocolObject::from_ref(&*handler(mtm)),
@@ -515,70 +511,7 @@ impl AppCoordinator {
             "loginSubmit" if message.main_frame => self.webkit_login_submitted(tab, &message),
             "notification" if message.main_frame => self.webkit_notification(tab, &message),
             "mediaFault" => self.webkit_media_fault(tab, &message),
-            "peek" => self.webkit_force_peek(tab, &message),
-            "peekForce" => {
-                #[cfg(target_os = "macos")]
-                crate::webkit::page::note_force_peek_held(
-                    message.data.get("held").and_then(Value::as_bool) == Some(true),
-                );
-            }
             _ => {}
-        }
-    }
-
-    pub(crate) fn webkit_force_peek(&self, tab: &TabId, message: &PageMessage) {
-        use ardia_state::Action;
-        use ardia_state::windows::WindowKind;
-
-        let state = self.store().snapshot();
-        let forced = message.data.get("key").and_then(Value::as_str) == Some("force");
-        let mouse = crate::peek_links::MouseUp::default();
-        let (_, url) = match crate::peek_links::decide(
-            &state,
-            tab,
-            &message.data,
-            message.main_frame,
-            &mouse,
-            std::time::Instant::now(),
-        ) {
-            Ok(decided) => decided,
-            Err(reason) => {
-                log::debug!("a webkit force peek was refused: {reason}");
-                if forced {
-                    ardia_telemetry::counts::count("force_peek_no_link");
-                }
-                return;
-            }
-        };
-        if forced {
-            ardia_telemetry::counts::count("force_peek_opened");
-        }
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        let window = listed.window_id.clone();
-        let little = state
-            .window(window.as_str())
-            .is_some_and(|w| w.kind == WindowKind::LittleArdia);
-        if little || listed.live.peek {
-            ardia_ui::UiHost::navigate(self, window, tab.clone(), url);
-            return;
-        }
-        let open = match crate::peek_links::click_px(&message.data, message.main_frame) {
-            Some(click_px) => Action::OpenPeekAt {
-                window,
-                url,
-                source: Some(tab.clone()),
-                click_px,
-            },
-            None => Action::OpenPeek {
-                window,
-                url,
-                source: Some(tab.clone()),
-            },
-        };
-        if let Err(problem) = self.dispatch_action(open) {
-            log::debug!("a webkit force peek didn't open: {problem}");
         }
     }
 
@@ -628,10 +561,6 @@ impl AppCoordinator {
         self.webkit_media_committed(tab);
         self.webkit_share_notification_permission(tab);
         self.webkit_logins_committed(tab);
-        #[cfg(target_os = "macos")]
-        if !self.store().snapshot().settings.force_peek {
-            crate::webkit::page::push_force_peek_to(tab, false);
-        }
     }
 
     pub(crate) fn webkit_services_closed(&self, tab: &TabId) {
@@ -653,109 +582,6 @@ mod tests {
             autofill: false,
             page_url: None,
         }
-    }
-
-    fn peek_message(url: Option<&str>) -> super::PageMessage {
-        let data = match url {
-            Some(url) => serde_json::json!({
-                "url": url,
-                "key": "force",
-                "origin": "https://host.example",
-                "x": 240.0,
-                "y": 96.0,
-                "moved": 0,
-            }),
-            None => serde_json::json!({
-                "key": "force",
-                "origin": "https://host.example",
-                "moved": 0,
-            }),
-        };
-        super::PageMessage {
-            kind: "peek".into(),
-            data,
-            frame: String::new(),
-            main_frame: true,
-            origin: Some("https://host.example".into()),
-            autofill: false,
-            page_url: Some("https://host.example/".into()),
-        }
-    }
-
-    fn harness_with_tab(
-        launch: &str,
-    ) -> (
-        std::sync::Arc<crate::coordinator::AppCoordinator>,
-        TabId,
-        String,
-    ) {
-        use std::sync::Arc;
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            ardia_state::BrowserState::from_session(
-                ardia_state::persistence::session::SessionData::fresh(
-                    ardia_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
-            ardia_state::ids::IdGen::with_launch(launch),
-        ));
-        let engine: Arc<dyn ardia_engine::BrowserEngine> =
-            Arc::new(ardia_engine::MockBrowserEngine::started());
-        let app = crate::coordinator::AppCoordinator::new(
-            store,
-            engine,
-            crate::coordinator::CoordinatorConfig::default(),
-        );
-        app.start();
-        app.pump();
-        app.dispatch_action(ardia_state::Action::OpenWindow {
-            kind: ardia_state::windows::WindowKind::Main,
-            profile: None,
-            url: Some("https://host.example/".into()),
-            frame: None,
-        })
-        .expect("a window");
-        app.pump();
-        let state = app.store().snapshot();
-        let tab = state
-            .tabs
-            .values()
-            .next()
-            .expect("the window's tab")
-            .clone();
-        (app, tab.id.clone(), tab.window_id.as_str().to_owned())
-    }
-
-    #[test]
-    fn a_webkit_force_touch_over_a_link_opens_a_peek() {
-        assert!(super::OWNED_KINDS.contains(&"peek"));
-        let (app, tab, window) = harness_with_tab("webkit-force-peek-on");
-        app.on_webkit_message(&tab, peek_message(Some("https://peek.example/")));
-        app.pump();
-        let state = app.store().snapshot();
-        let peek = state
-            .shown_peek(&window)
-            .expect("a webkit force touch over a link opens a peek");
-        assert_eq!(peek.source_tab_id.as_ref(), Some(&tab));
-        assert_eq!(peek.click_px, Some([240.0, 96.0]));
-    }
-
-    #[test]
-    fn a_webkit_force_touch_opens_no_peek_when_the_setting_is_off() {
-        let (app, tab, window) = harness_with_tab("webkit-force-peek-off");
-        app.dispatch_action(ardia_state::Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("forcePeek", false),
-            from_sync: false,
-        })
-        .expect("force peek off");
-        app.pump();
-        app.on_webkit_message(&tab, peek_message(Some("https://peek.example/")));
-        app.pump();
-        let state = app.store().snapshot();
-        assert!(
-            state.shown_peek(&window).is_none(),
-            "the force-peek setting gates the webkit trigger"
-        );
     }
 
     #[test]

@@ -173,7 +173,6 @@ impl AppCoordinator {
                 }
             );
         }
-        crate::webkit::page::apply_force_peek(state.settings.force_peek);
         let search = state.default_search_engine();
         crate::webkit::context_menu::set_search_engine(&search.id, &search.name);
         self.reconcile_webkit(&self.store().snapshot());
