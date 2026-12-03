@@ -565,8 +565,8 @@ impl OnboardingWindowView {
                         ))
                         .child(self.toggle(
                             "forcePeek",
-                            "peek a link with Forcetouch (disables word lookup & data detectors, chromium only)",
-                            "",
+                            "Peek a link with ForceTouch",
+                            "Disables word lookup & data detectors, chromium only",
                             cx,
                         ))
                         .child(self.toggle(
