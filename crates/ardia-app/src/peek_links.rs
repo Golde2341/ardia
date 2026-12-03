@@ -316,6 +316,15 @@ impl AppCoordinator {
                 self.peek_link(engine_tab, message);
                 true
             }
+            "peekForce" => {
+                #[cfg(target_os = "macos")]
+                if let Some(data) = message.data() {
+                    crate::force_peek::note_over_link(
+                        data.get("held").and_then(Value::as_bool) == Some(true),
+                    );
+                }
+                true
+            }
             "peekTrace" => {
                 log::debug!("peek trace {}", message.json);
                 true

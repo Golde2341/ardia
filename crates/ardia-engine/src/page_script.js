@@ -1551,6 +1551,7 @@
     const SVG = "http://www.w3.org/2000/svg";
     const PRESS_SLOP = 5;
     const MAX_SITE_PEEK_URL = 8192;
+    const FORCE_CLICK_WINDOW = 1500;
     const namespace = getter(Element.prototype, "namespaceURI");
     const timeStamp = getter(Event.prototype, "timeStamp");
     const persisted = getter(PageTransitionEvent.prototype, "persisted");
@@ -1631,6 +1632,7 @@
     };
     let press = null;
     let peeked = null;
+    let forced = null;
     let siteClick = null;
     let sent = null;
     handlers.peekRefused = (refusal) => {
@@ -1656,6 +1658,7 @@
       guard((e) => {
         press = null;
         peeked = null;
+        forced = null;
         siteClick = null;
         if (!e.isTrusted || button(e) !== 0) return;
         const hit = linkAt(e);
@@ -1723,14 +1726,17 @@
       const y = asked.y * unit;
       const hit = anchorFrom(under(x, y));
       if (!peekable(hit)) return;
+      forced = { link: hit.link, at: now() };
       const scale = ratio(window);
       send("peek", { url: hit.url, key: "force", origin: pageOrigin, x: x * scale, y: y * scale, moved: 0 });
     };
     addEventListener(
       "webkitmouseforcewillbegin",
       guard((e) => {
-        if (!forcePeek || !e.isTrusted) return;
-        if (peekable(anchorFrom(under(clientX(e), clientY(e))))) apply(preventDefault, e, []);
+        if (!e.isTrusted) return;
+        const over = forcePeek && peekable(anchorFrom(under(clientX(e), clientY(e))));
+        send("peekForce", { held: over });
+        if (over) apply(preventDefault, e, []);
       }),
       true,
     );
@@ -1738,8 +1744,15 @@
       "click",
       guard((e) => {
         const shown = peeked;
-        if (!shown || !e.isTrusted || timeStamp(e) !== shown.stamp || !apply(includes, apply(composedPath, e, []), [shown.link])) return;
-        peeked = null;
+        if (shown && e.isTrusted && timeStamp(e) === shown.stamp && apply(includes, apply(composedPath, e, []), [shown.link])) {
+          peeked = null;
+          apply(preventDefault, e, []);
+          apply(stopImmediatePropagation, e, []);
+          return;
+        }
+        const force = forced;
+        if (!force || !e.isTrusted || now() - force.at > FORCE_CLICK_WINDOW || !apply(includes, apply(composedPath, e, []), [force.link])) return;
+        forced = null;
         apply(preventDefault, e, []);
         apply(stopImmediatePropagation, e, []);
       }),
