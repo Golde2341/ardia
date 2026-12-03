@@ -482,12 +482,12 @@ mod tests {
         );
         let tab = TabId::new("force-peek-tab");
 
-        let on: Value = serde_json::from_str(&peek_config(&state, &tab)).unwrap();
-        assert_eq!(on.get("forcePeek"), Some(&Value::Bool(true)));
-
-        Arc::make_mut(&mut state.settings).force_peek = false;
         let off: Value = serde_json::from_str(&peek_config(&state, &tab)).unwrap();
         assert_eq!(off.get("forcePeek"), Some(&Value::Bool(false)));
+
+        Arc::make_mut(&mut state.settings).force_peek = true;
+        let on: Value = serde_json::from_str(&peek_config(&state, &tab)).unwrap();
+        assert_eq!(on.get("forcePeek"), Some(&Value::Bool(true)));
     }
 
     #[test]
