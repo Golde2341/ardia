@@ -564,6 +564,12 @@ impl OnboardingWindowView {
                             &ink,
                         ))
                         .child(self.toggle(
+                            "forcePeek",
+                            "Peek a link with ForceTouch",
+                            "Disables word lookup & data detectors, chromium only",
+                            cx,
+                        ))
+                        .child(self.toggle(
                             "undoReopensClosedTab",
                             "⌘Z reopens closed tabs",
                             "Outside text fields, as in Arc",

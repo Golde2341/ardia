@@ -986,7 +986,9 @@ fn toggle_in(
 }
 
 pub fn toggle_disabled(settings: &Settings, key: &str) -> bool {
-    key == "compactCliPill" && !settings.show_cli_pill
+    (key == "compactCliPill" && !settings.show_cli_pill)
+        || (key == "forcePeek"
+            && settings.engine_mode == ardia_state::settings::EngineMode::Webkit)
 }
 
 fn setting_toggle(view: &SettingsWindowView, key: &'static str) -> AnyElement {

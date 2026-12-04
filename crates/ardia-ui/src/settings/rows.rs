@@ -1057,6 +1057,9 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.peekModifier", Shortcuts, "Clicks", "Peek a link with", Popup("peekModifier", PEEK_WITH))
         .says("Opens the link in a preview over the page.")
         .keys("peek preview shift click option click arc"),
+    row("shortcuts.forcePeek", Shortcuts, "Clicks", "Peek a link with ForceTouch", Toggle("forcePeek"))
+        .explains("Disables word lookup & data detectors, chromium only")
+        .keys("force touch forcetouch deep press peek look up lookup data detectors chromium pressure"),
     row("shortcuts.splitLinkModifier", Shortcuts, "Clicks", "Open a link in split view with", Popup("splitLinkModifier", SPLIT_WITH))
         .says("Opens the link in a pane beside the page.")
         .keys("split view split screen side by side option click alt click option shift click download dia"),

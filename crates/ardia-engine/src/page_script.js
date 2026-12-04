@@ -1515,11 +1515,13 @@
   let splitKey = null;
   let peekTrace = false;
   let peekOtherSites = false;
+  let forcePeek = true;
   handlers.peekConfig = (config) => {
     peekKey = config && (config.modifier === "alt" || config.modifier === "shift") ? config.modifier : null;
     splitKey = config && (config.split === "alt" || config.split === "altShift") ? config.split : null;
     peekTrace = !!(config && config.trace);
     peekOtherSites = !!(config && config.otherSites === true);
+    forcePeek = !(config && config.forcePeek === false);
   };
   try {
     const getter = (proto, name) => {
@@ -1549,6 +1551,7 @@
     const SVG = "http://www.w3.org/2000/svg";
     const PRESS_SLOP = 5;
     const MAX_SITE_PEEK_URL = 8192;
+    const FORCE_CLICK_WINDOW = 1500;
     const namespace = getter(Element.prototype, "namespaceURI");
     const timeStamp = getter(Event.prototype, "timeStamp");
     const persisted = getter(PageTransitionEvent.prototype, "persisted");
@@ -1611,7 +1614,7 @@
       return key === "alt" && splitKey === "alt" ? key : null;
     };
     const anyKey = () => !!(peekKey || splitKey || peekOtherSites);
-    const trace = (what, data) => peekTrace && send("peekTrace", { what, key: peekKey, split: splitKey, otherSites: peekOtherSites, ...data });
+    const trace = (what, data) => peekTrace && send("peekTrace", { what, key: peekKey, split: splitKey, otherSites: peekOtherSites, forcePeek, ...data });
     const plainPress = (e) => !altKey(e) && !shiftKey(e) && !metaKey(e) && !ctrlKey(e);
     const siteKey = (e) => (peekOtherSites && isTop && pageIsWeb && plainPress(e) ? "site" : null);
     const withoutWww = (host) => (apply(test, /^www\./i, [host]) ? apply(sliceText, host, [4]) : host);
@@ -1629,6 +1632,7 @@
     };
     let press = null;
     let peeked = null;
+    let forced = null;
     let siteClick = null;
     let sent = null;
     handlers.peekRefused = (refusal) => {
@@ -1654,6 +1658,7 @@
       guard((e) => {
         press = null;
         peeked = null;
+        forced = null;
         siteClick = null;
         if (!e.isTrusted || button(e) !== 0) return;
         const hit = linkAt(e);
@@ -1688,12 +1693,66 @@
       }),
       true,
     );
+    const elementFromPoint = Document.prototype.elementFromPoint;
+    const shadowRootOf = (() => {
+      const get = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot");
+      return get && get.get;
+    })();
+    const rootElementFromPoint = ShadowRoot.prototype && ShadowRoot.prototype.elementFromPoint;
+    const under = (x, y) => {
+      let el = apply(elementFromPoint, document, [x, y]);
+      let depth = 0;
+      while (el && shadowRootOf && rootElementFromPoint && depth < 32) {
+        const root = apply(shadowRootOf, el, []);
+        if (!root) break;
+        const inner = apply(rootElementFromPoint, root, [x, y]);
+        if (!inner || inner === el) break;
+        el = inner;
+        depth++;
+      }
+      return el;
+    };
+    const anchorFrom = (el) => {
+      for (let node = el; node && nodeType(node) === 1; node = node.parentElement) {
+        const url = linkUrl(node);
+        if (url !== null) return { link: node, url, path: [node] };
+      }
+      return null;
+    };
+    handlers.forcePeek = (asked) => {
+      if (!forcePeek || !asked) return;
+      const unit = asked.width > 0 ? innerWidth / asked.width : 1;
+      const x = asked.x * unit;
+      const y = asked.y * unit;
+      const hit = anchorFrom(under(x, y));
+      if (!peekable(hit)) return;
+      forced = { link: hit.link, at: now() };
+      const scale = ratio(window);
+      send("peek", { url: hit.url, key: "force", origin: pageOrigin, x: x * scale, y: y * scale, moved: 0 });
+    };
+    addEventListener(
+      "webkitmouseforcewillbegin",
+      guard((e) => {
+        if (!e.isTrusted) return;
+        const over = forcePeek && peekable(anchorFrom(under(clientX(e), clientY(e))));
+        send("peekForce", { held: over });
+        if (over) apply(preventDefault, e, []);
+      }),
+      true,
+    );
     addEventListener(
       "click",
       guard((e) => {
         const shown = peeked;
-        if (!shown || !e.isTrusted || timeStamp(e) !== shown.stamp || !apply(includes, apply(composedPath, e, []), [shown.link])) return;
-        peeked = null;
+        if (shown && e.isTrusted && timeStamp(e) === shown.stamp && apply(includes, apply(composedPath, e, []), [shown.link])) {
+          peeked = null;
+          apply(preventDefault, e, []);
+          apply(stopImmediatePropagation, e, []);
+          return;
+        }
+        const force = forced;
+        if (!force || !e.isTrusted || now() - force.at > FORCE_CLICK_WINDOW || !apply(includes, apply(composedPath, e, []), [force.link])) return;
+        forced = null;
         apply(preventDefault, e, []);
         apply(stopImmediatePropagation, e, []);
       }),
@@ -2048,7 +2107,7 @@
   } catch (e) {}
 
   handlers.config = (config) => {
-    handlers.peekConfig({ modifier: config.peek, split: config.split, trace: config.peekTrace, otherSites: config.peekOtherSites });
+    handlers.peekConfig({ modifier: config.peek, split: config.split, trace: config.peekTrace, otherSites: config.peekOtherSites, forcePeek: config.forcePeek });
     blockAutoplay = !!config.blockAutoplay;
     noteEmbedInputAge(config.embedInputAgeMs);
     pipTrace = !!config.pipTrace;

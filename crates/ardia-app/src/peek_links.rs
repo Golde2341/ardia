@@ -117,6 +117,7 @@ pub fn peek_config(state: &BrowserState, tab: &TabId) -> String {
         "split": split_key(state.settings.split_link_modifier()),
         "trace": peek_tracing(),
         "otherSites": peeks_other_sites(state, tab),
+        "forcePeek": state.settings.force_peek,
     })
     .to_string()
 }
@@ -173,8 +174,11 @@ pub fn decide(
         .ok_or("no url")?;
     let key = data.get("key").and_then(Value::as_str).unwrap_or_default();
     let other_site = key == "site";
+    let forced = key == "force";
     let action = if other_site {
         peeks_other_sites(state, tab).then_some(LinkAction::Peek)
+    } else if forced {
+        state.settings.force_peek.then_some(LinkAction::Peek)
     } else {
         link_action(
             key,
@@ -190,6 +194,7 @@ pub fn decide(
         return Err("not http(s)");
     }
     if !other_site
+        && !forced
         && !peek_test_hooks()
         && let Some(reason) = refusal(mouse, key_flags(key), now)
     {
@@ -311,6 +316,15 @@ impl AppCoordinator {
                 self.peek_link(engine_tab, message);
                 true
             }
+            "peekForce" => {
+                #[cfg(target_os = "macos")]
+                if let Some(data) = message.data() {
+                    crate::force_peek::note_over_link(
+                        data.get("held").and_then(Value::as_bool) == Some(true),
+                    );
+                }
+                true
+            }
             "peekTrace" => {
                 log::debug!("peek trace {}", message.json);
                 true
@@ -328,6 +342,7 @@ impl AppCoordinator {
         };
         let state = self.store.snapshot();
         let mouse = MOUSE.with(|mouse| *mouse);
+        let forced = data.get("key").and_then(Value::as_str) == Some("force");
         let (action, url) = match decide(
             &state,
             &tab,
@@ -339,10 +354,16 @@ impl AppCoordinator {
             Ok(decided) => decided,
             Err(reason) => {
                 log::debug!("a peek was refused: {reason}");
+                if forced {
+                    ardia_telemetry::counts::count("force_peek_no_link");
+                }
                 return;
             }
         };
-        if data.get("key").and_then(Value::as_str) != Some("site") {
+        if forced {
+            ardia_telemetry::counts::count("force_peek_opened");
+        }
+        if !forced && data.get("key").and_then(Value::as_str) != Some("site") {
             MOUSE.with(|held| held.used = held.seq);
         }
         let Some(listed) = state.tab(tab.as_str()) else {
@@ -447,6 +468,26 @@ mod tests {
         assert_eq!(click_px(&data, false), None);
         assert_eq!(click_px(&json!({ "x": -1.0, "y": 2.0 }), true), None);
         assert_eq!(click_px(&json!({ "x": "a" }), true), None);
+    }
+
+    #[test]
+    fn peek_config_carries_force_peek_flag() {
+        use std::sync::Arc;
+
+        let mut state = ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            1_795_000_000_000,
+        );
+        let tab = TabId::new("force-peek-tab");
+
+        let off: Value = serde_json::from_str(&peek_config(&state, &tab)).unwrap();
+        assert_eq!(off.get("forcePeek"), Some(&Value::Bool(false)));
+
+        Arc::make_mut(&mut state.settings).force_peek = true;
+        let on: Value = serde_json::from_str(&peek_config(&state, &tab)).unwrap();
+        assert_eq!(on.get("forcePeek"), Some(&Value::Bool(true)));
     }
 
     #[test]
